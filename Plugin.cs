@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using System.Reflection;
 using HarmonyLib;
 
 namespace AnyFactionLiveries
@@ -14,13 +15,18 @@ namespace AnyFactionLiveries
     ///   a livery is offered only if its faction is empty/None/Neutral, OR
     ///   (allowFactionLivery is true AND its faction equals the aircraft's faction).
     /// Passing aircraftFaction = "" with allowFactionLivery = true makes that test succeed for every livery.
+    ///
+    /// Since 0.35 a second check exists when a Workshop livery is actually loaded
+    /// (Skins.CanLoad -> Skins.CheckMetaData): a Workshop livery whose metadata faction differs
+    /// from the aircraft's faction is rejected and the game falls back to a default livery.
+    /// CheckMetaDataPatch below bypasses that check too.
     /// </summary>
     [BepInPlugin(Guid, Name, Version)]
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "local.nuclearoption.anyfactionliveries";
         public const string Name = "Any Faction Liveries";
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
 
         internal static ManualLogSource Log;
         internal static ConfigEntry<bool> Enabled;
@@ -142,6 +148,34 @@ namespace AnyFactionLiveries
             {
                 Plugin.Log.LogWarning("Livery list post-processing failed: " + e);
             }
+        }
+    }
+
+    /// <summary>
+    /// 0.35 added a faction check when loading a Workshop livery:
+    ///   Skins.CheckMetaData(LiveryMetaData data, AircraftDefinition aircraft, string faction)
+    /// returns false (and logs an error) if data.Faction and faction are both non-empty and differ.
+    /// The check is skipped when 'faction' is empty, so blank it out.
+    /// The method is private, so it is located by name instead of with typeof().
+    /// </summary>
+    [HarmonyPatch]
+    internal static class CheckMetaDataPatch
+    {
+        private const string SkinsType = "NuclearOption.AddressableScripts.ModFoldersImpl.Skins";
+
+        private static MethodBase TargetMethod()
+        {
+            var type = AccessTools.TypeByName(SkinsType);
+            var method = type == null ? null : AccessTools.Method(type, "CheckMetaData");
+            if (method == null)
+                Plugin.Log.LogError("Could not find " + SkinsType + ".CheckMetaData; Workshop liveries from other factions will not load.");
+            return method;
+        }
+
+        [HarmonyPrefix]
+        private static void Prefix(ref string faction)
+        {
+            if (Plugin.Enabled.Value) faction = "";
         }
     }
 }
